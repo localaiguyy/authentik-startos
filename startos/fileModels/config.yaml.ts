@@ -1,5 +1,5 @@
 import { FileHelper, z } from '@start9labs/start-sdk'
-import { Volume } from '@start9labs/start-sdk/package/lib/util'
+import { Volume } from '@start9labs/start-sdk/lib/util'
 
 const configShape = z.object({
   // Admin account

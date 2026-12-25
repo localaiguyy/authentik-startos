@@ -9,10 +9,10 @@
 # the pre-built Go+Python monolithic binary.
 
 # Stage 1: Extract LDAP outpost binary (Go binary, ~22MB)
-FROM ghcr.io/goauthentik/ldap:2026.8.0 AS ldap-outpost
+FROM ghcr.io/goauthentik/ldap:2026.11.1 AS ldap-outpost
 
 # Stage 2: Main image
-FROM ghcr.io/goauthentik/server:2026.8.0
+FROM ghcr.io/goauthentik/server:2026.11.1
 
 USER root
 
@@ -49,13 +49,13 @@ RUN for bin in pg_ctl pg_dump pg_restore psql initdb createdb pg_isready pg_lscl
         fi ; \
     done
 
-# Install yq for YAML processing in entrypoint
+# Install yq (pinned) for YAML processing
 RUN case "${TARGETARCH}" in \
         "amd64") YQ_ARCH="amd64" ;; \
         "arm64") YQ_ARCH="arm64" ;; \
         *) YQ_ARCH="amd64" ;; \
     esac && \
-    wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${YQ_ARCH}" && \
+    wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_${YQ_ARCH}" && \
     chmod +x /usr/local/bin/yq
 
 # Create persistent data directories

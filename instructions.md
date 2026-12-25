@@ -11,7 +11,7 @@ Authentik is a self-hosted identity provider: single sign-on (OIDC and SAML 2.0)
 
 ## Base URL (important)
 
-Most SSO integrations require services — and their users' browsers — to reach Authentik at a stable HTTPS address. Run **Actions > Configure Settings** and set the **Base URL** to the public URL where Authentik is reachable (for example, a domain routed through a reverse proxy or tunnel). Endpoint URLs shown by the SSO actions are built from this value.
+Most SSO integrations require services — and their users' browsers — to reach Authentik at a stable HTTPS address. Run **Actions > Configure Settings** and set the **Base URL** to the public URL where Authentik is reachable (for example, a domain routed through a reverse proxy or tunnel). Endpoint URLs shown by the SSO actions are built from this value. Restart the service after changing it.
 
 ## Setting Up SSO
 

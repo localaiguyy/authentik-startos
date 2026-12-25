@@ -149,11 +149,10 @@ export async function findApplication(
   api: ApiClient,
   slug: string,
 ): Promise<any | null> {
-  // superuser_full_list: without it, an application that is group-restricted
-  // becomes invisible to this query, breaking idempotency checks and
-  // bind-group lookups for exactly the apps that have bindings.
+  // Since Authentik 2026.11 this endpoint no longer evaluates policies: it
+  // returns every application the token may view, group-restricted or not.
   const res = (await api.get(
-    `/core/applications/?slug=${encodeURIComponent(slug)}&superuser_full_list=true`,
+    `/core/applications/?slug=${encodeURIComponent(slug)}`,
   )) as { results: any[] }
   return res.results.find((a) => a.slug === slug) || null
 }

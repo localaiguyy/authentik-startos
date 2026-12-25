@@ -116,6 +116,11 @@ make install
   accumulate as zombies. This is a workaround for a platform behaviour, not an
   Authentik issue.
 - **Changing settings requires a service restart** to take effect.
+- **Server, worker and LDAP outpost share one container**, so each has its own
+  temp directory and metrics port. The "Background Worker" health check shows
+  whether background tasks are running; logins work without them.
+- **Authentik requires a base URL since 2026.11.** Until one is configured, the
+  service runs with the placeholder `http://localhost:9000`.
 - **Set the Base URL before configuring OIDC/SAML clients.** Changing it later
   invalidates issuer URLs your clients have already recorded.
 

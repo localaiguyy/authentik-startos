@@ -19,6 +19,26 @@ fi
 SNIPPET='
 import os
 from authentik.core.models import Token, TokenIntents, User
+try:
+    # Replace the first-boot placeholder (see docker_entrypoint.sh) once a real
+    # Base URL is configured. Any other stored value is left alone.
+    from authentik.admin.models import SystemSettings
+    from authentik.admin.utils import get_system_settings
+    from authentik.outposts.models import Outpost
+    placeholder = "http://localhost:9000"
+    base = os.environ.get("S9_AUTHENTIK_BASE_URL", "").rstrip("/")
+    settings = get_system_settings()
+    if base and base != placeholder and settings.base_url.rstrip("/") == placeholder:
+        SystemSettings.objects.filter(pk=settings.pk).update(base_url=base)
+        outpost = Outpost.objects.filter(managed="goauthentik.io/outposts/embedded").first()
+        if outpost and outpost.config.authentik_host.rstrip("/") == placeholder:
+            config = outpost.config
+            config.authentik_host = base
+            outpost.config = config
+            outpost.save()
+        print("BASE_URL_UPDATED")
+except Exception as exc:
+    print("BASE_URL_ERROR", type(exc).__name__)
 key = os.environ.get("S9_AUTHENTIK_PROVISIONING_TOKEN", "")
 user = User.objects.filter(username="akadmin").first()
 if key and user:

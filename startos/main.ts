@@ -134,6 +134,26 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: [],
     })
+    .addHealthCheck('worker', {
+      ready: {
+        display: 'Background Worker',
+        fn: () =>
+          sdk.healthCheck.runHealthScript(
+            [
+              'sh',
+              '-c',
+              'curl -sf http://127.0.0.1:9001/-/health/live/ || exit 1',
+            ],
+            subcontainer,
+            {
+              timeout: 30000,
+              errorMessage:
+                'The background worker is not running. Logins still work, but cleanup, notifications, blueprints and outpost updates do not. The worker starts a little after the server.',
+            },
+          ),
+      },
+      requires: [],
+    })
     .addHealthCheck('database', {
       ready: {
         display: 'Database',

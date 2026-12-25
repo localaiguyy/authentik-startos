@@ -8,10 +8,15 @@ mkdir -p /root/data/postgres /root/data/start9
 mkdir -p /root/data/authentik/media /root/data/authentik/certs
 mkdir -p /root/data/authentik/custom-templates
 mkdir -p /var/run/postgresql /var/log/supervisor
-# Private TMPDIR for the worker: server and worker derive unix socket paths
-# from temp_dir(), and sharing one container means sharing one temp dir —
-# see the worker stanza in supervisord.conf.
-mkdir -p /tmp/authentik-worker
+# Private TMPDIRs for the worker and the LDAP outpost: every authentik process
+# derives its unix socket paths from temp_dir(), and sharing one container
+# means sharing one temp dir — see the stanzas in supervisord.conf.
+# The worker drops to the "authentik" user and then writes its mode file and
+# sockets straight into its TMPDIR, so that user must own the directory.
+# Owned by root, the worker died at startup with "Permission denied" and
+# supervisord gave up on it, while the web login kept working.
+mkdir -p /tmp/authentik-worker /tmp/authentik-ldap
+chown authentik:authentik /tmp/authentik-worker
 
 # Remove stale unix socket files from a previous run. A same-version service
 # restart reuses the subcontainer (only version-change installs get a fresh
@@ -19,7 +24,8 @@ mkdir -p /tmp/authentik-worker
 # binding — a leftover authentik-metrics.sock crash-loops the server with
 # "Address already in use". Nothing can legitimately hold these at entrypoint
 # time: the previous run's processes are gone before this script starts.
-rm -f /dev/shm/authentik*.sock /tmp/authentik-worker/authentik*.sock
+rm -f /dev/shm/authentik*.sock /tmp/authentik-worker/authentik*.sock \
+    /tmp/authentik-ldap/authentik*.sock
 # Authentik 2025.12+ serves files from /data/media instead of /media
 mkdir -p /data/media /certs
 
@@ -66,7 +72,7 @@ echo "  Log Level: $LOG_LEVEL"
 echo "  LDAP Outpost: $ENABLE_LDAP"
 
 # ======================== PostgreSQL Setup ========================
-# Target PG version — explicitly set to 17 (shipped with the Authentik 2026.8.0 base image, Debian trixie)
+# Target PG version — explicitly set to 17 (shipped with the Authentik base image, Debian trixie)
 # Do NOT auto-detect with sort -rn — PGDG repo may install newer versions as dependencies
 PG_NEW=17
 export PG_MAJOR="$PG_NEW"
@@ -233,10 +239,12 @@ export AUTHENTIK_BOOTSTRAP_PASSWORD="$ADMIN_PASSWORD"
 export AUTHENTIK_BOOTSTRAP_EMAIL="$ADMIN_EMAIL"
 export AUTHENTIK_STORAGE__MEDIA__BACKEND="file"
 export AUTHENTIK_STORAGE__MEDIA__FILE__PATH="/data/media"
-# Required by Authentik starting with 2026.11; optional (but recommended) today
-if [ -n "$BASE_URL" ]; then
-    export AUTHENTIK_WEB__BASE_URL="$BASE_URL"
-fi
+# Since 2026.11 Authentik refuses to start without a base URL. It copies this
+# value into its own system settings only while that setting is empty. Before
+# the user has set a Base URL, fall back to a local placeholder so a fresh
+# install can boot; token_ensure.sh replaces the placeholder once a real Base
+# URL is configured.
+export AUTHENTIK_WEB__BASE_URL="${BASE_URL:-http://localhost:9000}"
 
 # ======================== LDAP Outpost Environment ========================
 if [ "$ENABLE_LDAP" = "true" ]; then

@@ -10,8 +10,9 @@ import { v1_1_4 } from './v1.1.4'
 import { v1_2_0 } from './v1.2.0'
 import { v1_2_1 } from './v1.2.1'
 import { v1_3_0 } from './v1.3.0'
+import { v1_3_1 } from './v1.3.1'
 
-export { v1_3_0 as current }
+export { v1_3_1 as current }
 export const other: any[] = [
   v1_0_0_beta_1,
   v1_0_0_beta_2,
@@ -24,4 +25,5 @@ export const other: any[] = [
   v1_1_4,
   v1_2_0,
   v1_2_1,
+  v1_3_0,
 ]

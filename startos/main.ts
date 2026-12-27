@@ -1,5 +1,5 @@
 import { sdk } from './sdk'
-import { httpPort } from './utils'
+import { httpPort, settingsFile } from './utils'
 import {
   configFile,
   defaultConfig,
@@ -67,42 +67,53 @@ export const main = sdk.setupMain(async ({ effects }) => {
     return `'${String(s).replace(/'/g, "'\\''")}'`
   }
 
-  const envVarsList = [
-    // Admin settings
-    `S9_AUTHENTIK_ADMIN_EMAIL=${shellEscape(config['admin-email'])}`,
-    `S9_AUTHENTIK_ADMIN_PASSWORD=${shellEscape(config['admin-password'])}`,
+  // Hand the settings to the entrypoint in a file only root can read. On the
+  // command line or in the environment, any process listing would show them.
+  // The container keeps this file across restarts, so it is written every time.
+  const settings: Record<string, string | number | boolean> = {
+    // Admin account. The entrypoint uses the password for the first setup only.
+    S9_AUTHENTIK_ADMIN_EMAIL: config['admin-email'],
+    S9_AUTHENTIK_ADMIN_PASSWORD: config['admin-password'],
 
     // Security
-    `S9_AUTHENTIK_SECRET_KEY=${shellEscape(config['secret-key'])}`,
-    `S9_AUTHENTIK_DB_PASSWORD=${shellEscape(config['db-password'])}`,
-    `S9_AUTHENTIK_PROVISIONING_TOKEN=${shellEscape(config['provisioning-token'])}`,
+    S9_AUTHENTIK_SECRET_KEY: config['secret-key'],
+    S9_AUTHENTIK_DB_PASSWORD: config['db-password'],
+    S9_AUTHENTIK_PROVISIONING_TOKEN: config['provisioning-token'],
 
     // Server settings
-    `S9_AUTHENTIK_BASE_URL=${shellEscape(config['base-url'])}`,
-    `S9_AUTHENTIK_LOG_LEVEL=${shellEscape(config['log-level'])}`,
+    S9_AUTHENTIK_BASE_URL: config['base-url'],
+    S9_AUTHENTIK_LOG_LEVEL: config['log-level'],
 
     // Outposts
-    `S9_AUTHENTIK_ENABLE_LDAP=${shellEscape(config['enable-ldap-outpost'])}`,
+    S9_AUTHENTIK_ENABLE_LDAP: config['enable-ldap-outpost'],
 
     // SMTP
-    `S9_AUTHENTIK_SMTP_HOST=${shellEscape(config['smtp-host'])}`,
-    `S9_AUTHENTIK_SMTP_PORT=${shellEscape(config['smtp-port'])}`,
-    `S9_AUTHENTIK_SMTP_USERNAME=${shellEscape(config['smtp-username'])}`,
-    `S9_AUTHENTIK_SMTP_PASSWORD=${shellEscape(config['smtp-password'])}`,
-    `S9_AUTHENTIK_SMTP_USE_TLS=${shellEscape(config['smtp-use-tls'])}`,
-    `S9_AUTHENTIK_SMTP_FROM=${shellEscape(config['smtp-from'])}`,
+    S9_AUTHENTIK_SMTP_HOST: config['smtp-host'],
+    S9_AUTHENTIK_SMTP_PORT: config['smtp-port'],
+    S9_AUTHENTIK_SMTP_USERNAME: config['smtp-username'],
+    S9_AUTHENTIK_SMTP_PASSWORD: config['smtp-password'],
+    S9_AUTHENTIK_SMTP_USE_TLS: config['smtp-use-tls'],
+    S9_AUTHENTIK_SMTP_FROM: config['smtp-from'],
+  }
 
-    // Initialization state
-    `S9_AUTHENTIK_INITIALIZED=${shellEscape(config['initialized'])}`,
-  ]
-
-  const envVars = envVarsList.join(' ')
+  await subcontainer.writeFile(
+    settingsFile,
+    Object.entries(settings)
+      .map(([key, value]) => `${key}=${shellEscape(value)}\n`)
+      .join(''),
+    { mode: 0o600 },
+  )
 
   return sdk.Daemons.of(effects)
     .addDaemon('primary', {
       subcontainer,
       exec: {
-        command: ['/bin/sh', '-c', `${envVars} /app/docker_entrypoint.sh`],
+        // Run the entrypoint directly. A shell in between would take the stop
+        // signal and exit, and the container would be removed while PostgreSQL
+        // is still running.
+        command: ['/app/docker_entrypoint.sh'],
+        // Longer than PostgreSQL's own 60 s limit in supervisord.conf.
+        sigtermTimeout: 90_000,
       },
       ready: {
         display: 'Authentik Server',

@@ -7,7 +7,7 @@ Authentik is a self-hosted identity provider: single sign-on (OIDC and SAML 2.0)
 1. Start the service and wait for the health checks to turn green (first start runs database migrations and can take a few minutes).
 2. Run **Actions > Show Admin Credentials** to get the initial `akadmin` password.
 3. Open the Web UI and sign in as `akadmin`.
-4. Change the admin password in the Authentik UI under **Directory > Users** if desired.
+4. Change the admin password in the Authentik UI under **Directory > Users** if desired. **Show Admin Credentials** keeps showing the initial password, which then no longer works.
 
 ## Base URL (important)
 

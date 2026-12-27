@@ -26,7 +26,7 @@ export const manifest = setupManifest({
   },
   alerts: {
     install:
-      'After installation, access Authentik via the web UI. The initial admin credentials are shown in Actions > Show Admin Credentials. Complete the initial setup wizard to configure your first application.',
+      'After installation, access Authentik via the web UI. The initial admin password is shown in Actions > Show Admin Credentials. Complete the initial setup wizard to configure your first application.',
     update:
       'Database migrations will run automatically. Large databases may take several minutes.',
     uninstall:

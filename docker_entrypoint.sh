@@ -30,10 +30,44 @@ rm -f /dev/shm/authentik*.sock /tmp/authentik-worker/authentik*.sock \
 mkdir -p /data/media /certs
 
 # ======================== Read Configuration ========================
+# main.ts writes the settings to a file only root can read. They are loaded as
+# plain shell variables, never exported: an exported secret would show up in the
+# environment of every process started from here.
+SETTINGS_FILE=/etc/authentik-startos/settings.env
+if [ -f "$SETTINGS_FILE" ]; then
+    chmod 700 "$(dirname "$SETTINGS_FILE")"
+    chmod 600 "$SETTINGS_FILE"
+    # shellcheck disable=SC1090
+    . "$SETTINGS_FILE"
+fi
+
+# Starting with a wrong secret key or database password would do more harm than
+# not starting at all.
+if [ -z "${S9_AUTHENTIK_SECRET_KEY:-}" ] || [ -z "${S9_AUTHENTIK_DB_PASSWORD:-}" ]; then
+    echo "ERROR: the secret key or the database password is missing from the settings."
+    exit 1
+fi
+export -n ${!S9_AUTHENTIK_@}
+
+# The package's own config file holds the same secrets.
+chmod 700 /root/data/start9
+
+# Secrets for the running services. Authentik reads any setting given as
+# file://<path> from that file, so the environment only carries the path.
+# Server and worker run as the "authentik" user; the rest is for root only.
+SECRETS_DIR=/run/authentik-secrets
+ROOT_SECRETS_DIR=/run/authentik-startos
+rm -rf "$SECRETS_DIR" "$ROOT_SECRETS_DIR"
+install -d -m 0750 -o root -g authentik "$SECRETS_DIR"
+install -d -m 0700 -o root -g root "$ROOT_SECRETS_DIR"
+write_secret() { # <name> <value>
+    install -m 0440 -o root -g authentik /dev/null "$SECRETS_DIR/$1"
+    printf '%s' "$2" > "$SECRETS_DIR/$1"
+}
 ADMIN_EMAIL="${S9_AUTHENTIK_ADMIN_EMAIL:-admin@example.com}"
-ADMIN_PASSWORD="${S9_AUTHENTIK_ADMIN_PASSWORD:-changeme}"
-SECRET_KEY="${S9_AUTHENTIK_SECRET_KEY:-insecure-default-key}"
-DB_PASSWORD="${S9_AUTHENTIK_DB_PASSWORD:-authentik}"
+ADMIN_PASSWORD="${S9_AUTHENTIK_ADMIN_PASSWORD:-}"
+SECRET_KEY="$S9_AUTHENTIK_SECRET_KEY"
+DB_PASSWORD="$S9_AUTHENTIK_DB_PASSWORD"
 BASE_URL="${S9_AUTHENTIK_BASE_URL:-}"
 LOG_LEVEL="${S9_AUTHENTIK_LOG_LEVEL:-info}"
 ENABLE_LDAP="${S9_AUTHENTIK_ENABLE_LDAP:-false}"
@@ -52,7 +86,8 @@ if [ -n "$SMTP_HOST" ]; then
     export AUTHENTIK_EMAIL__HOST="$SMTP_HOST"
     export AUTHENTIK_EMAIL__PORT="$SMTP_PORT"
     export AUTHENTIK_EMAIL__USERNAME="$SMTP_USERNAME"
-    export AUTHENTIK_EMAIL__PASSWORD="$SMTP_PASSWORD"
+    write_secret smtp_password "$SMTP_PASSWORD"
+    export AUTHENTIK_EMAIL__PASSWORD="file://$SECRETS_DIR/smtp_password"
     export AUTHENTIK_EMAIL__USE_TLS="$SMTP_USE_TLS"
     export AUTHENTIK_EMAIL__FROM="$SMTP_FROM"
     echo "  SMTP: $SMTP_HOST:$SMTP_PORT (from: $SMTP_FROM)"
@@ -207,7 +242,7 @@ fi
 
 if ! gosu postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='authentik'" | grep -q 1; then
     echo "Creating authentik database user..."
-    gosu postgres psql -c "CREATE USER authentik WITH PASSWORD '$DB_PASSWORD';"
+    gosu postgres psql -c "CREATE USER authentik;"
 fi
 
 if ! gosu postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='authentik'" | grep -q 1; then
@@ -215,7 +250,9 @@ if ! gosu postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='authentik
     gosu postgres psql -c "CREATE DATABASE authentik OWNER authentik;"
 fi
 
-gosu postgres psql -c "ALTER USER authentik WITH PASSWORD '$DB_PASSWORD';"
+# On stdin, so that the password is not part of a command line.
+printf "ALTER USER authentik WITH PASSWORD '%s';\n" "${DB_PASSWORD//\'/\'\'}" \
+    | gosu postgres psql -v ON_ERROR_STOP=1
 
 # ======================== Media Migration (2025.12 upgrade) ========================
 # Authentik 2025.12+ serves files from /data/media instead of /media
@@ -226,16 +263,17 @@ if [ -d /root/data/authentik/media ] && [ "$(ls -A /root/data/authentik/media 2>
 fi
 
 # ======================== Authentik Environment ========================
-export AUTHENTIK_SECRET_KEY="$SECRET_KEY"
+write_secret secret_key "$SECRET_KEY"
+write_secret db_password "$DB_PASSWORD"
+export AUTHENTIK_SECRET_KEY="file://$SECRETS_DIR/secret_key"
 export AUTHENTIK_POSTGRESQL__HOST="localhost"
 export AUTHENTIK_POSTGRESQL__PORT="5432"
 export AUTHENTIK_POSTGRESQL__USER="authentik"
 export AUTHENTIK_POSTGRESQL__NAME="authentik"
-export AUTHENTIK_POSTGRESQL__PASSWORD="$DB_PASSWORD"
+export AUTHENTIK_POSTGRESQL__PASSWORD="file://$SECRETS_DIR/db_password"
 # Note: AUTHENTIK_REDIS__* removed — Redis eliminated in Authentik 2025.10
 export AUTHENTIK_LOG_LEVEL="$LOG_LEVEL"
 export AUTHENTIK_LISTEN__HTTP="0.0.0.0:9000"
-export AUTHENTIK_BOOTSTRAP_PASSWORD="$ADMIN_PASSWORD"
 export AUTHENTIK_BOOTSTRAP_EMAIL="$ADMIN_EMAIL"
 export AUTHENTIK_STORAGE__MEDIA__BACKEND="file"
 export AUTHENTIK_STORAGE__MEDIA__FILE__PATH="/data/media"
@@ -356,10 +394,42 @@ else
 fi
 echo "Migrations complete."
 
-# Note: `manage bootstrap_tasks` was removed in Authentik 2026.8. The akadmin
-# user is now created asynchronously by the worker's blueprint application
-# after supervisord starts (which is also why the token-ensure supervisord
-# one-shot exists — see token_ensure.sh).
+# ======================== First Setup ========================
+# Create akadmin with the generated password. Authentik does this itself at
+# service start when AUTHENTIK_BOOTSTRAP_PASSWORD is set, but then the password
+# stays in the environment of the running services. Doing it here, in one
+# short-lived process that reads the password from a file, keeps it out of them.
+# Once setup is complete the password is not handed over at all.
+if [ -n "$ADMIN_PASSWORD" ]; then
+    install -m 0600 /dev/null "$ROOT_SECRETS_DIR/admin_password"
+    printf '%s' "$ADMIN_PASSWORD" > "$ROOT_SECRETS_DIR/admin_password"
+    SETUP_STATE=$(python -m manage shell -c '
+import os
+from authentik.core.apps import Setup
+if not Setup.get():
+    from authentik.core.setup.signals import post_startup_setup_bootstrap
+    with open("/run/authentik-startos/admin_password") as f:
+        os.environ["AUTHENTIK_BOOTSTRAP_PASSWORD"] = f.read()
+    post_startup_setup_bootstrap(None)
+    print("SETUP_DONE" if Setup.get() else "SETUP_OPEN")
+else:
+    print("SETUP_ALREADY_DONE")
+' 2>/tmp/first-setup.log) || true
+    rm -f "$ROOT_SECRETS_DIR/admin_password"
+    case "$SETUP_STATE" in
+        *SETUP_DONE*)         echo "First setup complete: akadmin created." ;;
+        *SETUP_ALREADY_DONE*) echo "First setup was completed earlier; admin password not used." ;;
+        *)
+            echo "WARNING: first setup did not complete here; leaving it to the Authentik services."
+            tail -20 /tmp/first-setup.log
+            export AUTHENTIK_BOOTSTRAP_PASSWORD="$ADMIN_PASSWORD"
+            ;;
+    esac
+    rm -f /tmp/first-setup.log
+    if [ -f "$SETTINGS_FILE" ]; then
+        sed -i '/^S9_AUTHENTIK_ADMIN_PASSWORD=/d' "$SETTINGS_FILE"
+    fi
+fi
 
 # ======================== Provisioning API Token ========================
 # Ensure the API token used by the package's SSO-provisioning actions exists.
@@ -367,12 +437,13 @@ echo "Migrations complete."
 # applied on first boot, so installs upgraded from older versions would never
 # get a token. This runs every start and is idempotent.
 if [ -n "$PROVISIONING_TOKEN" ]; then
-    export S9_AUTHENTIK_PROVISIONING_TOKEN="$PROVISIONING_TOKEN"
+    install -m 0600 /dev/null "$ROOT_SECRETS_DIR/provisioning_token"
+    printf '%s' "$PROVISIONING_TOKEN" > "$ROOT_SECRETS_DIR/provisioning_token"
     cat > /tmp/s9_ensure_token.py <<'PYEOF'
-import os
 from authentik.core.models import Token, TokenIntents, User
 
-key = os.environ.get("S9_AUTHENTIK_PROVISIONING_TOKEN", "")
+with open("/run/authentik-startos/provisioning_token") as f:
+    key = f.read()
 user = User.objects.filter(username="akadmin").first()
 if key and user:
     t = Token.objects.filter(identifier="startos-provisioning").first()
@@ -401,6 +472,9 @@ PYEOF
         || echo "WARNING: provisioning token setup failed — SSO provisioning actions will not work until the next start"
     rm -f /tmp/s9_ensure_token.py
 fi
+
+# token_ensure.sh needs the configured base URL (not a secret).
+export S9_AUTHENTIK_BASE_URL
 
 # ======================== Stop Temporary Services ========================
 echo "Stopping temporary services before supervisord..."

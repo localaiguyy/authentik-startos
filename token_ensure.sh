@@ -4,14 +4,14 @@
 # blueprint application since Authentik 2026.8), then ensure the provisioning
 # API token used by the StartOS package actions.
 #
-# The entrypoint also attempts this before supervisord starts — that path
-# succeeds on every boot AFTER the first. This program exists for the first
-# boot, where akadmin does not exist yet when the entrypoint runs.
+# The entrypoint also does this before supervisord starts. This program covers
+# the case where akadmin did not exist yet at that point, and it applies a newly
+# configured base URL.
 set -u
 cd /
 export PYTHONPATH=/
 
-if [ -z "${S9_AUTHENTIK_PROVISIONING_TOKEN:-}" ]; then
+if [ ! -s /run/authentik-startos/provisioning_token ]; then
     echo "No provisioning token configured; nothing to ensure."
     exit 0
 fi
@@ -39,7 +39,8 @@ try:
         print("BASE_URL_UPDATED")
 except Exception as exc:
     print("BASE_URL_ERROR", type(exc).__name__)
-key = os.environ.get("S9_AUTHENTIK_PROVISIONING_TOKEN", "")
+with open("/run/authentik-startos/provisioning_token") as f:
+    key = f.read()
 user = User.objects.filter(username="akadmin").first()
 if key and user:
     t = Token.objects.filter(identifier="startos-provisioning").first()

@@ -22,7 +22,7 @@ self-hosted services at it instead of maintaining a separate login for each one.
 
 | Action | Purpose |
 | --- | --- |
-| **Show Admin Credentials** | Display the generated `akadmin` username and password for first login |
+| **Show Admin Credentials** | Display `akadmin` and the generated initial password for the first login. A password changed later in Authentik is not shown |
 | **Configure Settings** | Base URL, admin email, log level, LDAP outpost toggle, SMTP settings |
 | **Invite User (Link)** | Generate an invitation link to hand to a new user |
 | **Invite User (Email)** | Email an invitation directly (requires SMTP to be configured) |
@@ -79,6 +79,11 @@ Admin password, database password, and the Authentik secret key are generated
 randomly on first start and stored in the service's own config. They are never
 baked into the image or this repository.
 
+Secrets are not passed on a command line or in environment variables. The
+package writes them to a root-only file in the container, and Authentik reads
+its own through `file://` settings. The generated admin password is used for the
+first setup only; after that it is no longer handed over.
+
 ## Building
 
 Requires `start-cli`, `npm`, and `jq`.
@@ -116,6 +121,8 @@ make install
   accumulate as zombies. This is a workaround for a platform behaviour, not an
   Authentik issue.
 - **Changing settings requires a service restart** to take effect.
+- **A stop shuts PostgreSQL down cleanly**, which normally takes a few seconds.
+  StartOS allows up to 90 seconds before it ends the service by force.
 - **Server, worker and LDAP outpost share one container**, so each has its own
   temp directory and metrics port. The "Background Worker" health check shows
   whether background tasks are running; logins work without them.

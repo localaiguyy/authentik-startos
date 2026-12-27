@@ -7,7 +7,7 @@ export const showCredentials = sdk.Action.withoutInput(
   async ({ effects }: { effects: any }) => ({
     name: 'Show Admin Credentials',
     description:
-      'Display the admin username and password for initial login.',
+      'Display the admin username and the initial password for the first login. A password changed later in Authentik is not shown here.',
     warning: null,
     allowedStatuses: 'any',
     group: 'Credentials',
@@ -35,10 +35,10 @@ export const showCredentials = sdk.Action.withoutInput(
 
     return {
       version: '1' as const,
-      title: 'Admin Credentials',
-      message: `Use these credentials to log into Authentik.
+      title: 'Initial Admin Credentials',
+      message: `This is the password generated for the **first login** as **akadmin**.
 
-The default admin account is **akadmin**. You can change the password in the Authentik web UI under Directory > Users.`,
+If the password was changed in Authentik since then, the one shown here no longer works. The package cannot see or reset the current password. Change it in the Authentik web UI: under your own user settings, or under Directory > Users.`,
       result: {
         type: 'group' as const,
         value: [
@@ -52,8 +52,8 @@ The default admin account is **akadmin**. You can change the password in the Aut
             masked: false,
           },
           {
-            name: 'Password',
-            description: 'Initial admin password',
+            name: 'Initial Password',
+            description: 'Valid only until the password is changed in Authentik',
             type: 'single' as const,
             value: config['admin-password'],
             copyable: true,

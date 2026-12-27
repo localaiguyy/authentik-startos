@@ -43,7 +43,13 @@ fi
 echo "LDAP Outpost: Retrieved API token for LDAP outpost"
 
 export AUTHENTIK_HOST="http://localhost:9000"
-export AUTHENTIK_TOKEN="$OUTPOST_TOKEN"
+# The outpost reads the token from this file, so that its environment does not
+# contain it.
+TOKEN_DIR=/run/authentik-startos
+install -d -m 0700 "$TOKEN_DIR"
+install -m 0600 /dev/null "$TOKEN_DIR/ldap_outpost_token"
+printf '%s' "$OUTPOST_TOKEN" > "$TOKEN_DIR/ldap_outpost_token"
+export AUTHENTIK_TOKEN="file://$TOKEN_DIR/ldap_outpost_token"
 export AUTHENTIK_INSECURE="true"
 
 exec /usr/local/bin/authentik-ldap
